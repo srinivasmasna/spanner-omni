@@ -1,0 +1,189 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+suite: Monitoring Multi-Tenancy Tests
+templates:
+  - templates/prometheus/service.yaml
+  - templates/prometheus/config.yaml
+  - templates/prometheus/roles.yaml
+  - templates/grafana/service.yaml
+  - templates/grafana/grafana.yaml
+
+tests:
+  - it: should preserve default nodePorts, datasource URL, RBAC name, and namespace-scoped pod scraping
+    release:
+      name: spanner-omni
+      namespace: spanner-ns
+    set:
+      global:
+        insecureMode: true
+    asserts:
+      - equal:
+          path: spec.type
+          value: NodePort
+        template: templates/prometheus/service.yaml
+      - equal:
+          path: spec.ports[0].nodePort
+          value: 30009
+        template: templates/prometheus/service.yaml
+      - equal:
+          path: spec.type
+          value: NodePort
+        template: templates/grafana/service.yaml
+      - equal:
+          path: spec.ports[0].nodePort
+          value: 30003
+        template: templates/grafana/service.yaml
+      - matchRegex:
+          path: data["prometheus.yaml"]
+          pattern: '"url": "http://prometheus-service\.monitoring\.svc:9090"'
+        documentIndex: 0
+        template: templates/grafana/grafana.yaml
+      - matchRegex:
+          path: data["prometheus.yml"]
+          pattern: '(?s)job_name: ''kubernetes-pods''.*namespaces:\s+names:\s+- "spanner-ns"\s+- "monitoring"'
+        template: templates/prometheus/config.yaml
+      - equal:
+          path: metadata.name
+          value: spanner-omni-services-reader
+        documentIndex: 0
+        template: templates/prometheus/roles.yaml
+      - equal:
+          path: metadata.name
+          value: spanner-omni-services-reader
+        documentIndex: 1
+        template: templates/prometheus/roles.yaml
+
+  - it: should omit nodePorts when service.type is ClusterIP
+    set:
+      global:
+        insecureMode: true
+      service:
+        type: ClusterIP
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
+        template: templates/prometheus/service.yaml
+      - isNull:
+          path: spec.ports[0].nodePort
+        template: templates/prometheus/service.yaml
+      - equal:
+          path: spec.type
+          value: ClusterIP
+        template: templates/grafana/service.yaml
+      - isNull:
+          path: spec.ports[0].nodePort
+        template: templates/grafana/service.yaml
+
+  - it: should omit nodePorts when service.type is LoadBalancer or multi-replica defaults to LoadBalancer
+    set:
+      global:
+        insecureMode: true
+      prometheus:
+        replicas: 2
+      grafana:
+        replicas: 2
+    asserts:
+      - equal:
+          path: spec.type
+          value: LoadBalancer
+        template: templates/prometheus/service.yaml
+      - isNull:
+          path: spec.ports[0].nodePort
+        template: templates/prometheus/service.yaml
+      - equal:
+          path: spec.type
+          value: LoadBalancer
+        template: templates/grafana/service.yaml
+      - isNull:
+          path: spec.ports[0].nodePort
+        template: templates/grafana/service.yaml
+
+  - it: should allow custom nodePorts or null nodePorts when service.type is NodePort
+    set:
+      global:
+        insecureMode: true
+      service:
+        type: NodePort
+      prometheus:
+        service:
+          nodePort: 30109
+      grafana:
+        service:
+          nodePort: null
+    asserts:
+      - equal:
+          path: spec.type
+          value: NodePort
+        template: templates/prometheus/service.yaml
+      - equal:
+          path: spec.ports[0].nodePort
+          value: 30109
+        template: templates/prometheus/service.yaml
+      - equal:
+          path: spec.type
+          value: NodePort
+        template: templates/grafana/service.yaml
+      - isNull:
+          path: spec.ports[0].nodePort
+        template: templates/grafana/service.yaml
+
+  - it: should template Grafana Prometheus URL, deduplicate scrape namespaces, and namespace RBAC for custom monitoring namespace
+    release:
+      name: omni-a
+      namespace: omni-a
+    set:
+      global:
+        insecureMode: true
+      namespace: omni-a
+    asserts:
+      - matchRegex:
+          path: data["prometheus.yaml"]
+          pattern: '"url": "http://prometheus-service\.omni-a\.svc:9090"'
+        documentIndex: 0
+        template: templates/grafana/grafana.yaml
+      - matchRegex:
+          path: data["prometheus.yml"]
+          pattern: '(?s)job_name: ''kubernetes-pods''.*namespaces:\s+names:\s+- "omni-a"\s+relabel_configs:'
+        template: templates/prometheus/config.yaml
+      - equal:
+          path: metadata.name
+          value: omni-a-omni-a-services-reader
+        documentIndex: 0
+        template: templates/prometheus/roles.yaml
+      - equal:
+          path: subjects[0].namespace
+          value: omni-a
+        documentIndex: 1
+        template: templates/prometheus/roles.yaml
+
+  - it: should honor explicit prometheus.podScrapeNamespaces override
+    release:
+      name: omni-a
+      namespace: omni-a
+    set:
+      global:
+        insecureMode: true
+      namespace: monitoring-a
+      prometheus:
+        podScrapeNamespaces:
+          - omni-a
+          - monitoring-a
+          - loadgen-a
+    asserts:
+      - matchRegex:
+          path: data["prometheus.yml"]
+          pattern: '(?s)job_name: ''kubernetes-pods''.*namespaces:\s+names:\s+- "omni-a"\s+- "monitoring-a"\s+- "loadgen-a"'
+        template: templates/prometheus/config.yaml

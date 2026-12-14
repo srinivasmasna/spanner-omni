@@ -62,6 +62,24 @@
         "enableAdminApi": {
           "type": "boolean"
         },
+        "podScrapeNamespaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "nodePort": {
+              "oneOf": [
+                { "type": "integer", "minimum": 30000, "maximum": 32767 },
+                { "type": "null" },
+                { "type": "string", "maxLength": 0 }
+              ]
+            }
+          }
+        },
         "resources": {
           "type": "object",
           "properties": {
@@ -131,6 +149,18 @@
             }
           },
           "required": ["className", "size"]
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "nodePort": {
+              "oneOf": [
+                { "type": "integer", "minimum": 30000, "maximum": 32767 },
+                { "type": "null" },
+                { "type": "string", "maxLength": 0 }
+              ]
+            }
+          }
         }
       },
       "required": ["replicas", "image", "resources", "storage"]

@@ -84,6 +84,17 @@ data:
         honor_labels: true
         kubernetes_sd_configs:
           - role: pod
+            {{- $monNs := $.Values.namespace | default "monitoring" }}
+            {{- $scrapeNamespaces := $.Values.prometheus.podScrapeNamespaces | default list }}
+            {{- if empty $scrapeNamespaces }}
+              {{- $scrapeNamespaces = list $.Release.Namespace $monNs }}
+            {{- end }}
+            {{- $scrapeNamespaces = uniq $scrapeNamespaces }}
+            namespaces:
+              names:
+                {{- range $scrapeNamespaces }}
+                - {{ . | quote }}
+                {{- end }}
         relabel_configs:
           - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
             action: keep

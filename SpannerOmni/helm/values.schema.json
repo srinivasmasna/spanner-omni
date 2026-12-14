@@ -52,9 +52,11 @@
       "properties": {
         "type": { "type": "string" },
         "nodePort": {
-          "type": "integer",
-          "minimum": 30000,
-          "maximum": 32767
+          "oneOf": [
+            { "type": "integer", "minimum": 30000, "maximum": 32767 },
+            { "type": "null" },
+            { "type": "string", "maxLength": 0 }
+          ]
         },
         "externalTrafficPolicy": {
           "type": "string",
@@ -128,7 +130,13 @@
           "type": "object",
           "properties": {
             "type": { "type": "string" },
-            "nodePort": { "type": "integer" },
+            "nodePort": {
+              "oneOf": [
+                { "type": "integer", "minimum": 30000, "maximum": 32767 },
+                { "type": "null" },
+                { "type": "string", "maxLength": 0 }
+              ]
+            },
             "port": { "type": ["integer", "null"] }
           }
         },
@@ -234,6 +242,7 @@
         "traceExporterEndpoint": { "type": "string" },
         "useSingleTimeServer": { "type": "boolean" },
         "multiCluster": { "type": "boolean" },
+        "createDnsLoadBalancer": { "type": "boolean" },
         "basePort": { 
           "type": "integer",
           "minimum": 1024,
