@@ -18,6 +18,12 @@ templates:
   - console.yaml
   - spanner-dns-lb.yaml
   - networkpolicy.yaml
+  - spanner_statefulset.yaml
+  - spanner-config.yaml
+  - worker-statefulset.yaml
+  - create-deployment.yaml
+  - prepare-upgrade-job.yaml
+  - rollout-job.yaml
   - charts/monitoring/templates/prometheus/service.yaml
   - charts/monitoring/templates/prometheus/config.yaml
   - charts/monitoring/templates/prometheus/roles.yaml
@@ -413,3 +419,448 @@ tests:
       - hasDocuments:
           count: 0
         template: spanner-dns-lb.yaml
+
+  - it: should keep same-namespace podAntiAffinity by default when placement.crossNamespaceOnePodPerNode is false
+    release:
+      name: spanner-omni
+      namespace: omni-a
+    set:
+      workers:
+        enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels
+          value:
+            app.kubernetes.io/name: spanner-omni
+            app.kubernetes.io/instance: spanner-omni
+            app.kubernetes.io/component: spanner
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+      - notExists:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].namespaceSelector
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels
+          value:
+            app.kubernetes.io/name: spanner-omni
+            app.kubernetes.io/instance: spanner-omni
+            app.kubernetes.io/component: spanner-worker
+        documentIndex: 1
+        template: worker-statefulset.yaml
+      - notExists:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].namespaceSelector
+        documentIndex: 1
+        template: worker-statefulset.yaml
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+        documentIndex: 1
+        template: worker-statefulset.yaml
+
+  - it: should enforce cross-namespace podAntiAffinity for spanner and worker pods when placement.crossNamespaceOnePodPerNode is true
+    release:
+      name: tenant-a
+      namespace: omni-a
+    set:
+      global:
+        platform: gke
+      placement:
+        crossNamespaceOnePodPerNode: true
+      workers:
+        enabled: true
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          count: 1
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0]
+          value:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/component: spanner
+            namespaceSelector: {}
+            topologyKey: kubernetes.io/hostname
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0]
+          value:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/component: spanner
+            namespaceSelector: {}
+            topologyKey: kubernetes.io/hostname
+        documentIndex: 1
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0]
+          value:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/component: spanner-worker
+            namespaceSelector: {}
+            topologyKey: kubernetes.io/hostname
+        documentIndex: 1
+        template: worker-statefulset.yaml
+
+  - it: should omit spanner podAntiAffinity when placement.onePodPerNode is false even if crossNamespaceOnePodPerNode is true
+    set:
+      placement:
+        onePodPerNode: false
+        crossNamespaceOnePodPerNode: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+
+  - it: should combine cross-zone dynamic affinity with cross-namespace onePodPerNode when both are enabled
+    set:
+      placement:
+        failureDomainTopologyKey: topology.kubernetes.io/rack
+        failureDomainAssignment: dynamic
+        onePodPerNode: true
+        crossNamespaceOnePodPerNode: true
+      locations:
+        - name: us
+          zones:
+            - name: zone-a
+              shortName: a
+              replicas: 3
+              rootServers: 3
+            - name: zone-b
+              shortName: b
+              replicas: 3
+              rootServers: 3
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          count: 2
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: topology.kubernetes.io/rack
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[1]
+          value:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/component: spanner
+            namespaceSelector: {}
+            topologyKey: kubernetes.io/hostname
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+
+  - it: should apply workers.nodeSelector and merge workers.tolerations with default spanner-role toleration
+    set:
+      currentLocation: us
+      workers:
+        enabled: true
+        nodeSelector:
+          spanner-omni.google.com/tenant: spanner-aft-r5
+          spanner-workload-class: perf-strain
+        tolerations:
+          - key: spanner-omni.google.com/tenant
+            operator: Equal
+            value: spanner-aft-r5
+            effect: NoSchedule
+          - key: spanner-workload-class
+            operator: Equal
+            value: perf-strain
+            effect: NoSchedule
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            spanner-omni.google.com/tenant: spanner-aft-r5
+            spanner-workload-class: perf-strain
+        documentIndex: 1
+        template: worker-statefulset.yaml
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key
+          value: spanner-role
+        documentIndex: 1
+        template: worker-statefulset.yaml
+      - lengthEqual:
+          path: spec.template.spec.tolerations
+          count: 3
+        documentIndex: 1
+        template: worker-statefulset.yaml
+      - equal:
+          path: spec.template.spec.tolerations[0]
+          value:
+            key: spanner-role
+            operator: Equal
+            value: workers
+            effect: NoSchedule
+        documentIndex: 1
+        template: worker-statefulset.yaml
+      - equal:
+          path: spec.template.spec.tolerations[1]
+          value:
+            key: spanner-omni.google.com/tenant
+            operator: Equal
+            value: spanner-aft-r5
+            effect: NoSchedule
+        documentIndex: 1
+        template: worker-statefulset.yaml
+      - equal:
+          path: spec.template.spec.tolerations[2]
+          value:
+            key: spanner-workload-class
+            operator: Equal
+            value: perf-strain
+            effect: NoSchedule
+        documentIndex: 1
+        template: worker-statefulset.yaml
+
+  - it: should emit workers.tolerations alone when workers.nodeLabelKey is empty
+    set:
+      currentLocation: us
+      workers:
+        enabled: true
+        nodeLabelKey: ""
+        nodeSelector:
+          spanner-omni.google.com/tenant: spanner-aft-r5
+        tolerations:
+          - key: spanner-omni.google.com/tenant
+            operator: Equal
+            value: spanner-aft-r5
+            effect: NoSchedule
+    asserts:
+      - isNull:
+          path: spec.template.spec.affinity.nodeAffinity
+        documentIndex: 1
+        template: worker-statefulset.yaml
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            spanner-omni.google.com/tenant: spanner-aft-r5
+        documentIndex: 1
+        template: worker-statefulset.yaml
+      - lengthEqual:
+          path: spec.template.spec.tolerations
+          count: 1
+        documentIndex: 1
+        template: worker-statefulset.yaml
+      - equal:
+          path: spec.template.spec.tolerations[0]
+          value:
+            key: spanner-omni.google.com/tenant
+            operator: Equal
+            value: spanner-aft-r5
+            effect: NoSchedule
+        documentIndex: 1
+        template: worker-statefulset.yaml
+
+  - it: should merge multi-machine-type and perf-strain tainted pool nodeSelector/tolerations with static zone pinning across statefulsets and jobs
+    release:
+      name: spanner-perf
+      namespace: spanner-perf-r5
+      upgrade: true
+    set:
+      global:
+        platform: gke
+      placement:
+        crossNamespaceOnePodPerNode: true
+      nodeSelector:
+        spanner-machine-type: n4-standard-8
+        spanner-workload-class: perf-strain
+      tolerations:
+        - key: spanner-workload-class
+          operator: Equal
+          value: perf-strain
+          effect: NoSchedule
+      console:
+        enabled: true
+        nodeSelector:
+          spanner-workload-class: perf-strain
+        tolerations:
+          - key: spanner-workload-class
+            operator: Equal
+            value: perf-strain
+            effect: NoSchedule
+    asserts:
+      # Zone us-east1-b non-root (index 0) and root (index 1)
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            topology.kubernetes.io/zone: us-east1-b
+            spanner-machine-type: n4-standard-8
+            spanner-workload-class: perf-strain
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            topology.kubernetes.io/zone: us-east1-b
+            spanner-machine-type: n4-standard-8
+            spanner-workload-class: perf-strain
+        documentIndex: 1
+        template: spanner_statefulset.yaml
+      # Zone us-east1-c non-root (index 2)
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            topology.kubernetes.io/zone: us-east1-c
+            spanner-machine-type: n4-standard-8
+            spanner-workload-class: perf-strain
+        documentIndex: 2
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.tolerations[0]
+          value:
+            key: spanner-workload-class
+            operator: Equal
+            value: perf-strain
+            effect: NoSchedule
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.tolerations[0]
+          value:
+            key: spanner-workload-class
+            operator: Equal
+            value: perf-strain
+            effect: NoSchedule
+        documentIndex: 1
+        template: spanner_statefulset.yaml
+      # Upgrade jobs also inherit nodeSelector & tolerations
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            spanner-machine-type: n4-standard-8
+            spanner-workload-class: perf-strain
+        template: prepare-upgrade-job.yaml
+      - equal:
+          path: spec.template.spec.tolerations[0].key
+          value: spanner-workload-class
+        template: prepare-upgrade-job.yaml
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            spanner-machine-type: n4-standard-8
+            spanner-workload-class: perf-strain
+        template: rollout-job.yaml
+      - equal:
+          path: spec.template.spec.tolerations[0].key
+          value: spanner-workload-class
+        template: rollout-job.yaml
+      # Console inherits its own nodeSelector & tolerations
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            spanner-workload-class: perf-strain
+        documentIndex: 0
+        template: console.yaml
+      - equal:
+          path: spec.template.spec.tolerations[0].key
+          value: spanner-workload-class
+        documentIndex: 0
+        template: console.yaml
+
+  - it: should merge n2-standard-4 tenant-tainted NodePool scheduling with static zone pinning without duplicate zone keys
+    release:
+      name: spanner-aft
+      namespace: spanner-aft-r5
+    set:
+      global:
+        platform: gke
+      nodeSelector:
+        spanner-machine-type: n2-standard-4
+        spanner-omni.google.com/tenant: spanner-aft-r5
+        topology.kubernetes.io/zone: should-be-overridden-by-zone-pin
+      tolerations:
+        - key: spanner-omni.google.com/tenant
+          operator: Equal
+          value: spanner-aft-r5
+          effect: NoSchedule
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            topology.kubernetes.io/zone: us-east1-b
+            spanner-machine-type: n2-standard-4
+            spanner-omni.google.com/tenant: spanner-aft-r5
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            topology.kubernetes.io/zone: us-east1-d
+            spanner-machine-type: n2-standard-4
+            spanner-omni.google.com/tenant: spanner-aft-r5
+        documentIndex: 4
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.tolerations[0]
+          value:
+            key: spanner-omni.google.com/tenant
+            operator: Equal
+            value: spanner-aft-r5
+            effect: NoSchedule
+        documentIndex: 0
+        template: spanner_statefulset.yaml
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            spanner-machine-type: n2-standard-4
+            spanner-omni.google.com/tenant: spanner-aft-r5
+            topology.kubernetes.io/zone: should-be-overridden-by-zone-pin
+        template: create-deployment.yaml
+      - equal:
+          path: spec.template.spec.tolerations[0].value
+          value: spanner-aft-r5
+        template: create-deployment.yaml
+
+  - it: should isolate NetworkPolicy status-port scraping strictly to custom monitoring-<id> namespace
+    release:
+      name: spanner-aft
+      namespace: spanner-aft-r5
+    set:
+      monitoring:
+        enabled: true
+        namespace: monitoring-aft-r5
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: spanner-aft-r5
+        template: networkpolicy.yaml
+      - equal:
+          path: spec.ingress[2].ports
+          value:
+            - protocol: TCP
+              port: 15012
+        template: networkpolicy.yaml
+      - lengthEqual:
+          path: spec.ingress[2].from
+          count: 1
+        template: networkpolicy.yaml
+      - equal:
+          path: spec.ingress[2].from[0]
+          value:
+            namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: monitoring-aft-r5
+            podSelector:
+              matchLabels:
+                app: prometheus-server
+        template: networkpolicy.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SPANNER_TRACE_EXPORTER_ENDPOINT
+            value: dns:///jaeger.monitoring-aft-r5.svc.cluster.local:4317
+        documentIndex: 0
+        template: spanner_statefulset.yaml
