@@ -42,8 +42,10 @@ prometheus:
   # taking snapshots. Disabled by default.
   enableAdminApi: false
   # Optional list of namespaces to scrape in the kubernetes-pods job.
-  # When empty (default), scraping is scoped to the release namespace and the
-  # monitoring namespace to avoid cross-tenant scraping on shared clusters.
+  # When empty (default), scraping is scoped to the release namespace, the
+  # monitoring namespace, and any in-cluster Kubernetes service namespaces
+  # referenced by spannerDeployments (or spannerServiceEndpoint) to avoid
+  # cross-tenant scraping on shared clusters.
   podScrapeNamespaces: []
   service:
     # Node port to use when service.type is NodePort. Set to null to let Kubernetes allocate one.

@@ -20,6 +20,8 @@ templates:
   - networkpolicy.yaml
   - spanner_statefulset.yaml
   - spanner-config.yaml
+  - spanner-deployment-config.yaml
+  - storage.yaml
   - worker-statefulset.yaml
   - create-deployment.yaml
   - prepare-upgrade-job.yaml
@@ -864,3 +866,48 @@ tests:
             value: dns:///jaeger.monitoring-aft-r5.svc.cluster.local:4317
         documentIndex: 0
         template: spanner_statefulset.yaml
+
+  - it: should integrate deployment.name, isolated monitoring namespace, and createStorageClasses=false on AKS
+    release:
+      name: spanner-omni
+      namespace: omni-aks-a
+    set:
+      global:
+        platform: aks
+      createStorageClasses: false
+      deployment:
+        name: omni-aks-a
+      monitoring:
+        enabled: true
+        namespace: monitoring-aks-a
+        service:
+          type: ClusterIP
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: storage.yaml
+      - matchRegex:
+          path: data["deployment_config.yaml"]
+          pattern: '(?m)^name: "omni-aks-a"$'
+        template: spanner-deployment-config.yaml
+      - matchRegex:
+          path: data["prometheus.yml"]
+          pattern: 'url: "http://spanner-debug-console\.omni-aks-a\.svc\.cluster\.local:15012/metrics/targets"'
+        template: charts/monitoring/templates/prometheus/config.yaml
+      - matchRegex:
+          path: data["prometheus.yml"]
+          pattern: "source_labels: \\[spanner_deployment\\]\\s+regex: '\\^\\$'\\s+target_label: spanner_deployment\\s+replacement: 'spanner-omni'"
+        template: charts/monitoring/templates/prometheus/config.yaml
+      - matchRegex:
+          path: data["prometheus.yml"]
+          pattern: '(?s)job_name: ''kubernetes-pods''.*namespaces:\s+names:\s+- "omni-aks-a"\s+- "monitoring-aks-a"\s+relabel_configs:'
+        template: charts/monitoring/templates/prometheus/config.yaml
+      - equal:
+          path: metadata.name
+          value: spanner-omni-monitoring-aks-a-services-reader
+        documentIndex: 0
+        template: charts/monitoring/templates/prometheus/roles.yaml
+      - equal:
+          path: 'spec.ingress[2].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]'
+          value: monitoring-aks-a
+        template: networkpolicy.yaml

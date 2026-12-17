@@ -148,6 +148,21 @@ data:
             {{- $scrapeNamespaces := $.Values.prometheus.podScrapeNamespaces | default list }}
             {{- if empty $scrapeNamespaces }}
               {{- $scrapeNamespaces = list $.Release.Namespace $monNs }}
+              {{- $endpoints := list }}
+              {{- if $.Values.prometheus.spannerDeployments }}
+                {{- range $dep := $.Values.prometheus.spannerDeployments }}
+                  {{- $endpoints = append $endpoints ($dep.discoveryEndpoint | default "") }}
+                {{- end }}
+              {{- else if $.Values.prometheus.spannerServiceEndpoint }}
+                {{- $endpoints = append $endpoints $.Values.prometheus.spannerServiceEndpoint }}
+              {{- end }}
+              {{- range $ep := $endpoints }}
+                {{- $epHost := regexReplaceAll ":[0-9]+$" $ep "" }}
+                {{- $parts := splitList "." $epHost }}
+                {{- if and (ge (len $parts) 3) (eq (index $parts 2) "svc") (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (index $parts 1)) }}
+                  {{- $scrapeNamespaces = append $scrapeNamespaces (index $parts 1) }}
+                {{- end }}
+              {{- end }}
             {{- end }}
             {{- $scrapeNamespaces = uniq $scrapeNamespaces }}
             namespaces:

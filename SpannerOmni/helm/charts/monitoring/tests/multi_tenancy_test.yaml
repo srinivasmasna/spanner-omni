@@ -187,3 +187,80 @@ tests:
           path: data["prometheus.yml"]
           pattern: '(?s)job_name: ''kubernetes-pods''.*namespaces:\s+names:\s+- "omni-a"\s+- "monitoring-a"\s+- "loadgen-a"'
         template: templates/prometheus/config.yaml
+
+  - it: should auto-include in-cluster spannerDeployments namespaces in standalone monitoring mode without global
+    release:
+      name: monitoring
+      namespace: monitoring-shared
+    set:
+      namespace: monitoring-shared
+      service:
+        type: ClusterIP
+      prometheus:
+        spannerDeployments:
+          - name: prod-us
+            discoveryEndpoint: "spanner-debug-console.prod-ns.svc.cluster.local:15012"
+            scheme: https
+          - name: staging-us
+            discoveryEndpoint: "spanner-debug-console.staging-ns.svc:15012"
+            scheme: http
+          - name: external-us
+            discoveryEndpoint: "spanner.example.com:15012"
+            scheme: https
+          - name: ipv6-us
+            discoveryEndpoint: "[2001:db8::1]:15012"
+            scheme: http
+    asserts:
+      - matchRegex:
+          path: data["prometheus.yml"]
+          pattern: '(?s)job_name: ''kubernetes-pods''.*namespaces:\s+names:\s+- "monitoring-shared"\s+- "prod-ns"\s+- "staging-ns"\s+relabel_configs:'
+        template: templates/prometheus/config.yaml
+      - matchRegex:
+          path: data["prometheus.yaml"]
+          pattern: '"url": "http://prometheus-service\.monitoring-shared\.svc:9090"'
+        documentIndex: 0
+        template: templates/grafana/grafana.yaml
+      - equal:
+          path: metadata.name
+          value: monitoring-monitoring-shared-services-reader
+        documentIndex: 0
+        template: templates/prometheus/roles.yaml
+      - isNull:
+          path: spec.ports[0].nodePort
+        template: templates/prometheus/service.yaml
+      - isNull:
+          path: spec.ports[0].nodePort
+        template: templates/grafana/service.yaml
+
+  - it: should allow explicit podScrapeNamespaces to override spannerDeployments auto-derived namespaces
+    release:
+      name: monitoring
+      namespace: monitoring-shared
+    set:
+      namespace: monitoring-shared
+      prometheus:
+        podScrapeNamespaces:
+          - monitoring-shared
+          - custom-ns
+        spannerDeployments:
+          - name: prod-us
+            discoveryEndpoint: "spanner-debug-console.prod-ns.svc.cluster.local:15012"
+    asserts:
+      - matchRegex:
+          path: data["prometheus.yml"]
+          pattern: '(?s)job_name: ''kubernetes-pods''.*namespaces:\s+names:\s+- "monitoring-shared"\s+- "custom-ns"\s+relabel_configs:'
+        template: templates/prometheus/config.yaml
+
+  - it: should auto-include in-cluster spannerServiceEndpoint namespace when podScrapeNamespaces is empty
+    release:
+      name: monitoring
+      namespace: monitoring-a
+    set:
+      namespace: monitoring-a
+      prometheus:
+        spannerServiceEndpoint: "spanner-debug-console.omni-a.svc.cluster.local:15012"
+    asserts:
+      - matchRegex:
+          path: data["prometheus.yml"]
+          pattern: '(?s)job_name: ''kubernetes-pods''.*namespaces:\s+names:\s+- "monitoring-a"\s+- "omni-a"\s+relabel_configs:'
+        template: templates/prometheus/config.yaml
