@@ -224,6 +224,7 @@
     "deployment": {
       "type": "object",
       "properties": {
+        "name": { "type": "string" },
         "singleServer": { "type": "boolean" },
         "listenAddresses": { "type": "string" },
         "featureFlagsConfigMap": { "type": "string" },
